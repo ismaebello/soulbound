@@ -1,0 +1,1803 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>SOULBOUND: Echi dell'Abisso — Bivi</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%;
+    min-height: 100%;
+    background: #07080d;
+    color: #ffffff;
+    font-family: 'Courier New', Courier, monospace;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding: 8px;
+    overflow-x: hidden;
+  }
+  #wrap {
+    position: relative;
+    width: 640px;
+    max-width: 100%;
+    height: 480px;
+    max-height: 68dvh;
+    border: 4px solid #ffffff;
+    background: #000000;
+    overflow: hidden;
+    touch-action: none;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+  #top-bar {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    z-index: 15;
+    display: flex;
+    gap: 5px;
+  }
+  .mini-btn {
+    background: #0f172a;
+    color: #facc15;
+    border: 2px solid #ffffff;
+    padding: 3px 7px;
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: bold;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .mini-btn:hover { background: #1e293b; }
+
+  #mobile-pad {
+    width: 640px;
+    max-width: 100%;
+    margin-top: 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+  .dpad {
+    display: grid;
+    grid-template-columns: repeat(3, 50px);
+    grid-template-rows: repeat(3, 44px);
+    gap: 4px;
+  }
+  .pad-btn {
+    background: #0f172a;
+    color: #ffffff;
+    border: 2px solid #ffffff;
+    font-family: inherit;
+    font-size: 16px;
+    font-weight: bold;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    cursor: pointer;
+    touch-action: none;
+  }
+  .pad-btn.active {
+    background: #facc15;
+    color: #000000;
+    border-color: #facc15;
+  }
+  .act-pad {
+    display: flex;
+    gap: 10px;
+  }
+  .act-btn {
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    background: #0f172a;
+    color: #facc15;
+    border: 3px solid #facc15;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: bold;
+    cursor: pointer;
+    touch-action: none;
+  }
+  .act-btn.cancel {
+    color: #f87171;
+    border-color: #f87171;
+  }
+  .act-btn.menu {
+    color: #38bdf8;
+    border-color: #38bdf8;
+  }
+  .act-btn.active {
+    background: #facc15;
+    color: #000000;
+  }
+  .act-btn.cancel.active {
+    background: #f87171;
+    color: #000000;
+  }
+  .act-btn.menu.active {
+    background: #38bdf8;
+    color: #000000;
+  }
+  #hint {
+    margin-top: 8px;
+    font-size: 11px;
+    color: #94a3b8;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="gameCanvas" width="320" height="240"></canvas>
+  <div id="top-bar">
+    <button type="button" class="mini-btn" id="btn-audio">AUDIO: ON</button>
+    <button type="button" class="mini-btn" id="btn-reset">RESET</button>
+  </div>
+</div>
+
+<div id="mobile-pad">
+  <div class="dpad">
+    <div></div>
+    <button type="button" class="pad-btn" id="p-up">▲</button>
+    <div></div>
+    <button type="button" class="pad-btn" id="p-left">◀</button>
+    <div></div>
+    <button type="button" class="pad-btn" id="p-right">▶</button>
+    <div></div>
+    <button type="button" class="pad-btn" id="p-down">▼</button>
+    <div></div>
+  </div>
+  <div class="act-pad">
+    <button type="button" class="act-btn menu" id="p-menu">C / ZAINO</button>
+    <button type="button" class="act-btn cancel" id="p-cancel">X</button>
+    <button type="button" class="act-btn" id="p-ok">Z / OK</button>
+  </div>
+</div>
+<div id="hint">Frecce/WASD: Muovi · Z/Invio: Conferma · X/Shift: Indietro · C: Zaino/Stats</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+ctx.imageSmoothingEnabled = false;
+
+// =========================================================================
+// MOTORE AUDIO CHIPTUNE (WEB AUDIO API)
+// =========================================================================
+const sfx = {
+  ctx: null,
+  muted: false,
+  musicTimer: null,
+  step: 0,
+  mode: "none",
+
+  ensure() {
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) this.ctx = new AC();
+    }
+    if (this.ctx && this.ctx.state === "suspended" && !this.muted) {
+      this.ctx.resume().catch(() => {});
+    }
+  },
+
+  tone(freq, dur, type = "square", vol = 0.04, slide = null) {
+    if (this.muted || !this.ctx || this.ctx.state !== "running" || !freq) return;
+    const now = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, now);
+    if (slide) o.frequency.exponentialRampToValueAtTime(slide, now + dur);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(vol, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    o.connect(g);
+    g.connect(this.ctx.destination);
+    o.start(now);
+    o.stop(now + dur + 0.02);
+  },
+
+  blip() { this.tone(540, 0.035, "square", 0.025); },
+  select() { this.tone(740, 0.055, "square", 0.045); },
+  confirm() {
+    this.tone(587.33, 0.06, "square", 0.05);
+    setTimeout(() => this.tone(880, 0.09, "square", 0.05), 55);
+  },
+  hurt() { this.tone(175, 0.24, "sawtooth", 0.09, 50); },
+  slash() { this.tone(980, 0.14, "sawtooth", 0.075, 130); },
+  laser() { this.tone(320, 0.18, "sawtooth", 0.06, 920); },
+  pulse() { this.tone(240, 0.12, "triangle", 0.05, 620); },
+  switchSfx() {
+    this.tone(440, 0.07, "triangle", 0.06);
+    setTimeout(() => this.tone(660, 0.1, "triangle", 0.06), 65);
+  },
+  heal() {
+    this.tone(523.25, 0.08, "triangle", 0.06);
+    setTimeout(() => this.tone(659.25, 0.08, "triangle", 0.06), 70);
+    setTimeout(() => this.tone(1046.5, 0.15, "triangle", 0.06), 140);
+  },
+  spare() {
+    [440, 554.37, 659.25, 880, 1108.73].forEach((f, i) => {
+      setTimeout(() => this.tone(f, 0.14, "triangle", 0.06), i * 75);
+    });
+  },
+
+  playMusic(mode) {
+    if (this.mode === mode && this.musicTimer) return;
+    this.stopMusic();
+    this.mode = mode;
+    if (this.muted || mode === "none") return;
+    this.ensure();
+    this.step = 0;
+
+    const tracks = {
+      overworld: {
+        tempo: 235,
+        lead: [329.63, 0, 392.00, 440.00, 392.00, 0, 329.63, 293.66, 261.63, 0, 293.66, 329.63, 293.66, 0, 246.94, 0],
+        bass: [130.81, 130.81, 164.81, 164.81, 146.83, 146.83, 196.00, 196.00],
+        wave: "triangle"
+      },
+      battle: {
+        tempo: 150,
+        lead: [440, 440, 523.25, 440, 587.33, 523.25, 493.88, 392.00, 440, 440, 659.25, 587.33, 523.25, 493.88, 523.25, 659.25],
+        bass: [110, 110, 130.81, 110, 146.83, 146.83, 164.81, 130.81],
+        wave: "square"
+      },
+      boss: {
+        tempo: 126,
+        lead: [293.66, 293.66, 587.33, 440.00, 415.30, 392.00, 349.23, 293.66, 349.23, 392.00, 261.63, 261.63, 523.25, 440.00, 415.30, 392.00],
+        bass: [73.42, 73.42, 146.83, 73.42, 87.31, 87.31, 98.00, 65.41],
+        wave: "sawtooth"
+      }
+    };
+
+    const tr = tracks[mode];
+    if (!tr) return;
+
+    const tick = () => {
+      if (this.muted || this.mode !== mode) return;
+      const l = tr.lead[this.step % tr.lead.length];
+      const b = tr.bass[this.step % tr.bass.length];
+      if (l) this.tone(l, 0.12, tr.wave, 0.028);
+      this.tone(b, 0.14, "triangle", 0.055);
+      if (mode !== "overworld" && this.step % 2 === 0) {
+        this.tone(72, 0.045, "sine", 0.065, 28);
+      }
+      this.step++;
+      this.musicTimer = setTimeout(tick, tr.tempo);
+    };
+    tick();
+  },
+
+  stopMusic() {
+    if (this.musicTimer) {
+      clearTimeout(this.musicTimer);
+      this.musicTimer = null;
+    }
+    this.mode = "none";
+  }
+};
+
+// =========================================================================
+// DATABASE OGGETTI E NEMICI
+// =========================================================================
+const ITEMS_DB = {
+  biscotto: { id: "biscotto", name: "Biscotto Stellare", type: "heal", heal: 12, price: 15, desc: "Profuma di cannella (+12 HP)." },
+  te:       { id: "te",       name: "Tè dell'Abisso",    type: "heal", heal: 16, price: 22, desc: "Calma l'anima (+16 HP)." },
+  torta:    { id: "torta",    name: "Torta Lunare",      type: "heal", heal: 28, price: 40, desc: "Cura potente (+28 HP)." },
+  lama:     { id: "lama",     name: "Lama di Quarzo",    type: "weapon", atk: 6, price: 35, desc: "Arma: aumenta l'ATK a 6." },
+  mantello: { id: "mantello", name: "Mantello Etereo",   type: "armor", def: 4, price: 35, desc: "Armatura: riduce i danni subiti." }
+};
+
+const ENEMIES_DB = {
+  shade: {
+    id: "shade",
+    name: "OMBRA ERRANTE",
+    hp: 56,
+    maxHp: 56,
+    atk: 5,
+    def: 1,
+    xp: 24,
+    gold: 28,
+    isBoss: false,
+    intro: "* Nei Tunnel d'Ombra un'OMBRA ERRANTE ti sbarra il passo!",
+    mood: "L'ombra serpeggia inquieta nell'oscurità.",
+    acts: [
+      { label: "Analizza", mercy: 0, reply: "OMBRA ERRANTE - ATK 5 DEF 1. Si muove a onde ma teme la luce." },
+      { label: "Illumina", mercy: 55, reply: "Scatti una piccola luce amica. L'ombra si quieta!" },
+      { label: "Canticchia", mercy: 55, reply: "Canticchi una melodia calma. L'ombra oscilla lieve." }
+    ],
+    patternType: "shade_wave"
+  },
+  arcanum: {
+    id: "arcanum",
+    name: "ARCANUM",
+    hp: 135,
+    maxHp: 135,
+    atk: 8,
+    def: 4,
+    xp: 100,
+    gold: 100,
+    isBoss: true,
+    intro: "* ARCANUM, Custode del Sigillo, risveglia l'antica magia!",
+    mood: "Le rune attorno ad ARCANUM pulsano di energia.",
+    acts: [
+      { label: "Analizza", mercy: 0, reply: "ARCANUM - ATK 8 DEF 4. Cambia ritmo quando perde metà HP." },
+      { label: "Ascolta", mercy: 35, reply: "Ascolti il suo antico giuramento. Il suo sguardo si addolcisce." },
+      { label: "Prometti", mercy: 40, reply: "Prometti di proteggere l'equilibrio dell'Abisso!" },
+      { label: "Risuona", mercy: 40, reply: "La tua ANIMA vibra in sintonia col suo cristallo!" }
+    ],
+    patternType: "arcanum"
+  }
+};
+
+// =========================================================================
+// STATO GLOBALE DEL GIOCO
+// =========================================================================
+function createDefaultGame() {
+  return {
+    state: "TITLE",
+    endingType: "",
+    roomId: "ruins",
+    roomCooldown: 0,
+    chosenPath: null,
+    player: {
+      name: "KAI",
+      lv: 1,
+      xp: 0,
+      nextXp: 30,
+      hp: 24,
+      maxHp: 24,
+      baseAtk: 3,
+      baseDef: 1,
+      weapon: { name: "Bastone Legno", atk: 2 },
+      armor: { name: "Tunica Viaggiatore", def: 1 },
+      gold: 40,
+      x: 152,
+      y: 178,
+      dir: "down",
+      stepAnim: 0
+    },
+    inventory: [
+      { ...ITEMS_DB.biscotto },
+      { ...ITEMS_DB.te }
+    ],
+    flags: {
+      lanternSwitches: [false, false],
+      lanternPuzzleDone: false,
+      shadeDone: false,
+      shadeSpared: false,
+      bossDone: false,
+      bossSpared: false,
+      kills: 0,
+      spares: 0,
+      chestRuins: false,
+      chestShadow: false
+    },
+    dialog: {
+      active: false,
+      lines: [],
+      index: 0,
+      charCount: 0,
+      charTimer: 0,
+      onDone: null
+    },
+    overlayIdx: 0,
+    shopIdx: 0,
+    shopTitle: "MERCATO DELLE LANTERNE",
+    shopMsg: "* Benvenuto! Scegli cosa comprare (X per uscire)."
+  };
+}
+
+let game = createDefaultGame();
+let battle = null;
+
+function getPlayerAtk() {
+  return game.player.baseAtk + (game.player.weapon ? game.player.weapon.atk : 0);
+}
+function getPlayerDef() {
+  return game.player.baseDef + (game.player.armor ? game.player.armor.def : 0);
+}
+
+function gainRewards(xp, gold) {
+  const p = game.player;
+  p.gold += gold;
+  p.xp += xp;
+  let leveled = false;
+  while (p.xp >= p.nextXp) {
+    p.xp -= p.nextXp;
+    p.lv++;
+    p.nextXp = Math.round(p.nextXp * 1.5);
+    p.maxHp += 5;
+    p.hp = p.maxHp;
+    p.baseAtk += 2;
+    p.baseDef += 1;
+    leveled = true;
+  }
+  return leveled;
+}
+
+function saveProgress() {
+  try {
+    const payload = {
+      roomId: game.roomId,
+      chosenPath: game.chosenPath,
+      player: game.player,
+      inventory: game.inventory,
+      flags: game.flags
+    };
+    localStorage.setItem("soulbound_branch_save", JSON.stringify(payload));
+  } catch (e) {}
+}
+
+function loadProgress() {
+  try {
+    const raw = localStorage.getItem("soulbound_branch_save");
+    if (!raw) return false;
+    const data = JSON.parse(raw);
+    game = createDefaultGame();
+    game.roomId = ROOMS[data.roomId] ? data.roomId : "ruins";
+    game.chosenPath = data.chosenPath || null;
+    Object.assign(game.player, data.player);
+    game.inventory = data.inventory || [];
+    Object.assign(game.flags, data.flags);
+    game.state = "OVERWORLD";
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// =========================================================================
+// INPUT TASTIERA & TOUCH
+// =========================================================================
+const input = { up: false, down: false, left: false, right: false };
+const justPressed = { up: false, down: false, left: false, right: false, ok: false, cancel: false, menu: false };
+
+function setDirInput(dir, val) {
+  if (val && !input[dir]) justPressed[dir] = true;
+  input[dir] = val;
+}
+
+window.addEventListener("keydown", e => {
+  sfx.ensure();
+  const k = e.key.toLowerCase();
+  if (["arrowup", "w"].includes(k)) { e.preventDefault(); setDirInput("up", true); }
+  if (["arrowdown", "s"].includes(k)) { e.preventDefault(); setDirInput("down", true); }
+  if (["arrowleft", "a"].includes(k)) { e.preventDefault(); setDirInput("left", true); }
+  if (["arrowright", "d"].includes(k)) { e.preventDefault(); setDirInput("right", true); }
+  if (["z", "enter", " "].includes(k)) { e.preventDefault(); justPressed.ok = true; }
+  if (["x", "shift", "escape"].includes(k)) { e.preventDefault(); justPressed.cancel = true; }
+  if (["c", "i", "m"].includes(k)) { e.preventDefault(); justPressed.menu = true; }
+});
+
+window.addEventListener("keyup", e => {
+  const k = e.key.toLowerCase();
+  if (["arrowup", "w"].includes(k)) setDirInput("up", false);
+  if (["arrowdown", "s"].includes(k)) setDirInput("down", false);
+  if (["arrowleft", "a"].includes(k)) setDirInput("left", false);
+  if (["arrowright", "d"].includes(k)) setDirInput("right", false);
+});
+
+function bindTouchBtn(id, onDown, onUp) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const start = ev => {
+    ev.preventDefault();
+    sfx.ensure();
+    el.classList.add("active");
+    onDown();
+  };
+  const end = ev => {
+    if (ev) ev.preventDefault();
+    el.classList.remove("active");
+    if (onUp) onUp();
+  };
+  el.addEventListener("pointerdown", start);
+  el.addEventListener("pointerup", end);
+  el.addEventListener("pointercancel", end);
+  el.addEventListener("pointerleave", end);
+}
+
+bindTouchBtn("p-up", () => setDirInput("up", true), () => setDirInput("up", false));
+bindTouchBtn("p-down", () => setDirInput("down", true), () => setDirInput("down", false));
+bindTouchBtn("p-left", () => setDirInput("left", true), () => setDirInput("left", false));
+bindTouchBtn("p-right", () => setDirInput("right", true), () => setDirInput("right", false));
+bindTouchBtn("p-ok", () => { justPressed.ok = true; }, null);
+bindTouchBtn("p-cancel", () => { justPressed.cancel = true; }, null);
+bindTouchBtn("p-menu", () => { justPressed.menu = true; }, null);
+
+// =========================================================================
+// DIALOGHI
+// =========================================================================
+function openDialog(lines, onDone = null) {
+  game.dialog.active = true;
+  game.dialog.lines = lines;
+  game.dialog.index = 0;
+  game.dialog.charCount = 0;
+  game.dialog.charTimer = 0;
+  game.dialog.onDone = onDone;
+}
+
+function updateDialog(dt) {
+  const d = game.dialog;
+  const currentLine = d.lines[d.index] || "";
+  if (d.charCount < currentLine.length) {
+    d.charTimer += dt;
+    if (d.charTimer >= 0.022) {
+      d.charTimer = 0;
+      d.charCount++;
+      if (d.charCount % 2 === 0) sfx.blip();
+    }
+    if (justPressed.ok || justPressed.cancel) d.charCount = currentLine.length;
+  } else if (justPressed.ok) {
+    sfx.select();
+    d.index++;
+    if (d.index >= d.lines.length) {
+      d.active = false;
+      const cb = d.onDone;
+      d.onDone = null;
+      if (cb) cb();
+    } else {
+      d.charCount = 0;
+      d.charTimer = 0;
+    }
+  }
+}
+
+// =========================================================================
+// MONDO CON DUE STANZE FIXATE, ACCESSIBILI E CON NEGOZI CHIARI
+// =========================================================================
+const ROOMS = {
+  ruins: {
+    name: "ATRIO DELLE ROVINE",
+    bg: "#1e1b2e",
+    tileAlt: "#252138",
+    wall: "#4c1d95",
+    wallInner: "#6d28d9",
+    walls: [
+      { x: 0, y: 0, w: 136, h: 28 },
+      { x: 184, y: 0, w: 136, h: 28 },
+      { x: 0, y: 216, w: 320, h: 24 },
+      { x: 0, y: 0, w: 24, h: 240 },
+      { x: 296, y: 0, w: 24, h: 240 },
+      { x: 64, y: 80, w: 24, h: 26 },
+      { x: 232, y: 80, w: 24, h: 26 }
+    ],
+    exits: [
+      { id: "ruins_to_crossroads", x: 142, y: 2, w: 36, h: 12, to: "crossroads", spawnX: 152, spawnY: 182 }
+    ],
+    entities: [
+      {
+        id: "pip",
+        kind: "npc_pip",
+        x: 92,
+        y: 146,
+        w: 16,
+        h: 18,
+        interact() {
+          openDialog([
+            "* PIP: Poco più avanti c'è la Sala del Bivio!",
+            "* A SINISTRA c'è il Tunnel d'Ombra (con negozio ombra e sfida).",
+            "* A DESTRA c'è la Galleria Lanterne (con mercato, interruttori e stella)."
+          ]);
+        }
+      },
+      {
+        id: "chest_ruins",
+        kind: "chest",
+        openedKey: "chestRuins",
+        x: 236,
+        y: 150,
+        w: 16,
+        h: 14,
+        interact() {
+          if (game.flags.chestRuins) openDialog(["* Il forziere è vuoto."]);
+          else {
+            game.flags.chestRuins = true;
+            game.player.gold += 25;
+            sfx.heal();
+            openDialog(["* Trovi 25 G nel forziere delle Rovine!"]);
+          }
+        }
+      }
+    ]
+  },
+
+  crossroads: {
+    name: "SALA DEL BIVIO",
+    bg: "#171c2b",
+    tileAlt: "#1f263a",
+    wall: "#334155",
+    wallInner: "#64748b",
+    walls: [
+      { x: 0, y: 0, w: 320, h: 28 },
+      { x: 0, y: 216, w: 136, h: 24 },
+      { x: 184, y: 216, w: 136, h: 24 },
+      { x: 0, y: 0, w: 24, h: 96 },
+      { x: 0, y: 144, w: 24, h: 96 },
+      { x: 296, y: 0, w: 24, h: 96 },
+      { x: 296, y: 144, w: 24, h: 96 }
+    ],
+    exits: [
+      { id: "cross_to_ruins", x: 142, y: 224, w: 36, h: 12, to: "ruins", spawnX: 152, spawnY: 36 },
+      { id: "cross_to_shadow", x: 2, y: 104, w: 12, h: 32, to: "shadow_tunnel", path: "shadow", spawnX: 256, spawnY: 112 },
+      { id: "cross_to_lantern", x: 306, y: 104, w: 12, h: 32, to: "lantern_gallery", path: "lantern", spawnX: 48, spawnY: 112 }
+    ],
+    entities: [
+      {
+        id: "sign_left",
+        kind: "sign",
+        x: 46,
+        y: 74,
+        w: 14,
+        h: 14,
+        interact() {
+          openDialog(["* Cartello Ovest: << TUNNEL D'OMBRA >>"]);
+        }
+      },
+      {
+        id: "sign_right",
+        kind: "sign",
+        x: 260,
+        y: 74,
+        w: 14,
+        h: 14,
+        interact() {
+          openDialog(["* Cartello Est: << GALLERIA DELLE LANTERNE >>"]);
+        }
+      }
+    ]
+  },
+
+  shadow_tunnel: {
+    name: "TUNNEL D'OMBRA",
+    bg: "#120b1c",
+    tileAlt: "#1b1129",
+    wall: "#581c87",
+    wallInner: "#7e22ce",
+    walls: [
+      { x: 0, y: 0, w: 136, h: 28 },
+      { x: 184, y: 0, w: 136, h: 28 },
+      { x: 0, y: 216, w: 320, h: 24 },
+      { x: 0, y: 0, w: 24, h: 240 },
+      { x: 296, y: 0, w: 24, h: 96 },
+      { x: 296, y: 144, w: 24, h: 96 }
+    ],
+    exits: [
+      { id: "shadow_to_cross", x: 306, y: 104, w: 12, h: 32, to: "crossroads", spawnX: 48, spawnY: 112 },
+      { id: "shadow_to_throne", x: 142, y: 2, w: 36, h: 12, to: "throne", spawnX: 152, spawnY: 182 }
+    ],
+    entities: [
+      {
+        id: "shop_shadow",
+        kind: "merchant",
+        x: 68,
+        y: 162,
+        w: 18,
+        h: 20,
+        interact() {
+          sfx.confirm();
+          game.shopIdx = 0;
+          game.shopTitle = "BOTTEGA DELLE OMBRE";
+          game.shopMsg = "* Bottega d'Ombra: preparati prima di avanzare!";
+          game.state = "SHOP";
+        }
+      },
+      {
+        id: "shade_foe",
+        kind: "shade",
+        x: 150,
+        y: 116,
+        w: 18,
+        h: 18,
+        hidden: () => game.flags.shadeDone,
+        interact() {
+          openDialog([
+            "* OMBRA ERRANTE: Hai scelto l'oscurità del Tunnel...",
+            "* Vediamo se la tua ANIMA regge le onde d'ombra!"
+          ], () => startBattle("shade"));
+        }
+      },
+      {
+        id: "chest_shadow",
+        kind: "chest",
+        openedKey: "chestShadow",
+        x: 234,
+        y: 166,
+        w: 16,
+        h: 14,
+        interact() {
+          if (game.flags.chestShadow) openDialog(["* Già saccheggiato."]);
+          else {
+            game.flags.chestShadow = true;
+            game.inventory.push({ ...ITEMS_DB.torta });
+            sfx.heal();
+            openDialog(["* Trovi una TORTA LUNARE (+28 HP) nascosta nell'ombra!"]);
+          }
+        }
+      }
+    ]
+  },
+
+  lantern_gallery: {
+    name: "GALLERIA LANTERNE",
+    bg: "#172033",
+    tileAlt: "#1f2b45",
+    wall: "#1d4ed8",
+    wallInner: "#3b82f6",
+    walls: [
+      { x: 0, y: 0, w: 136, h: 28 },
+      { x: 184, y: 0, w: 136, h: 28 },
+      { x: 0, y: 216, w: 320, h: 24 },
+      { x: 0, y: 0, w: 24, h: 96 },
+      { x: 0, y: 144, w: 24, h: 96 },
+      { x: 296, y: 0, w: 24, h: 240 }
+    ],
+    exits: [
+      { id: "lantern_to_cross", x: 2, y: 104, w: 12, h: 32, to: "crossroads", spawnX: 256, spawnY: 112 },
+      { id: "lantern_to_throne", x: 142, y: 2, w: 36, h: 12, to: "throne", spawnX: 152, spawnY: 182 }
+    ],
+    entities: [
+      {
+        id: "save_lantern",
+        kind: "save_star",
+        x: 68,
+        y: 168,
+        w: 16,
+        h: 16,
+        interact() {
+          game.player.hp = game.player.maxHp;
+          sfx.heal();
+          saveProgress();
+          openDialog(["* Luce calda delle lanterne: HP al massimo e partita salvata!"]);
+        }
+      },
+      {
+        id: "lsw1",
+        kind: "switch",
+        idx: 0,
+        x: 78,
+        y: 66,
+        w: 14,
+        h: 14,
+        interact() {
+          game.flags.lanternSwitches[0] = !game.flags.lanternSwitches[0];
+          sfx.switchSfx();
+          checkLanternPuzzle();
+        }
+      },
+      {
+        id: "lsw2",
+        kind: "switch",
+        idx: 1,
+        x: 228,
+        y: 66,
+        w: 14,
+        h: 14,
+        interact() {
+          game.flags.lanternSwitches[1] = !game.flags.lanternSwitches[1];
+          sfx.switchSfx();
+          checkLanternPuzzle();
+        }
+      },
+      {
+        id: "merchant_npc",
+        kind: "merchant",
+        x: 230,
+        y: 162,
+        w: 18,
+        h: 20,
+        interact() {
+          sfx.confirm();
+          game.shopIdx = 0;
+          game.shopTitle = "MERCATO DELLE LANTERNE";
+          game.shopMsg = "* Mercante delle Lanterne: cure, armi e armature!";
+          game.state = "SHOP";
+        }
+      }
+    ]
+  },
+
+  throne: {
+    name: "SALA DEL TRONO",
+    bg: "#120c1c",
+    tileAlt: "#1b1229",
+    wall: "#581c87",
+    wallInner: "#9333ea",
+    walls: [
+      { x: 0, y: 0, w: 136, h: 28 },
+      { x: 184, y: 0, w: 136, h: 28 },
+      { x: 0, y: 216, w: 320, h: 24 },
+      { x: 0, y: 0, w: 24, h: 240 },
+      { x: 296, y: 0, w: 24, h: 240 }
+    ],
+    exits: [
+      { id: "throne_to_ending", x: 142, y: 2, w: 36, h: 12, to: "ending_gate" }
+    ],
+    entities: [
+      {
+        id: "save_throne",
+        kind: "save_star",
+        x: 68,
+        y: 174,
+        w: 16,
+        h: 16,
+        interact() {
+          game.player.hp = game.player.maxHp;
+          sfx.heal();
+          saveProgress();
+          openDialog(["* Stella del Trono: HP ripristinati e salvataggio aggiornato."]);
+        }
+      },
+      {
+        id: "arcanum_npc",
+        kind: "arcanum",
+        x: 146,
+        y: 62,
+        w: 28,
+        h: 28,
+        hidden: () => game.flags.bossDone && !game.flags.bossSpared,
+        interact() {
+          if (game.flags.bossSpared) {
+            openDialog(["* ARCANUM: Il portale finale in alto è aperto. Buona fortuna!"]);
+            return;
+          }
+          const pathLine = game.chosenPath === "shadow"
+            ? "* ARCANUM: Vieni dal Tunnel d'Ombra... senti come ribolle la magia!"
+            : game.chosenPath === "lantern"
+              ? "* ARCANUM: Vieni dalla Galleria Lanterne... hai portato luce!"
+              : "* ARCANUM: Mostra ciò che arde nel tuo cuore!";
+          openDialog([pathLine], () => startBattle("arcanum"));
+        }
+      }
+    ]
+  }
+};
+
+function checkLanternPuzzle() {
+  if (game.flags.lanternSwitches[0] && game.flags.lanternSwitches[1]) {
+    if (!game.flags.lanternPuzzleDone) {
+      game.flags.lanternPuzzleDone = true;
+      game.player.gold += 35;
+      openDialog(["* Le lanterne si accendono all'unisono! Trovi 35 G extra!"]);
+    }
+  } else {
+    openDialog(["* Una lanterna runica cambia stato."]);
+  }
+}
+
+function rectsOverlap(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function updateOverworld(dt) {
+  sfx.playMusic("overworld");
+  if (!ROOMS[game.roomId]) game.roomId = "ruins";
+  if (game.roomCooldown > 0) game.roomCooldown = Math.max(0, game.roomCooldown - dt);
+
+  if (game.dialog.active) {
+    updateDialog(dt);
+    return;
+  }
+
+  if (justPressed.menu) {
+    sfx.select();
+    game.overlayIdx = 0;
+    game.state = "MENU_OVERLAY";
+    return;
+  }
+
+  const room = ROOMS[game.roomId];
+  const p = game.player;
+  const speed = 82;
+  let vx = 0, vy = 0;
+
+  if (input.left) { vx -= 1; p.dir = "left"; }
+  if (input.right) { vx += 1; p.dir = "right"; }
+  if (input.up) { vy -= 1; p.dir = "up"; }
+  if (input.down) { vy += 1; p.dir = "down"; }
+
+  if (vx !== 0 && vy !== 0) { vx *= 0.7071; vy *= 0.7071; }
+
+  const activeEntities = room.entities.filter(e => !e.hidden || !e.hidden());
+
+  if (vx !== 0 || vy !== 0) {
+    p.stepAnim += dt * 8.5;
+    const nextX = p.x + vx * speed * dt;
+    const boxX = { x: nextX + 2, y: p.y + 8, w: 12, h: 10 };
+    const blockedX = room.walls.some(w => rectsOverlap(boxX, w)) ||
+                     activeEntities.some(e => e.kind !== "switch" && rectsOverlap(boxX, { x: e.x, y: e.y + 4, w: e.w, h: e.h - 4 }));
+    if (!blockedX) p.x = nextX;
+
+    const nextY = p.y + vy * speed * dt;
+    const boxY = { x: p.x + 2, y: nextY + 8, w: 12, h: 10 };
+    const blockedY = room.walls.some(w => rectsOverlap(boxY, w)) ||
+                     activeEntities.some(e => e.kind !== "switch" && rectsOverlap(boxY, { x: e.x, y: e.y + 4, w: e.w, h: e.h - 4 }));
+    if (!blockedY) p.y = nextY;
+  } else {
+    p.stepAnim = 0;
+  }
+
+  if (game.roomCooldown <= 0) {
+    const pBox = { x: p.x + 4, y: p.y + 8, w: 8, h: 8 };
+    for (const ex of room.exits) {
+      if (rectsOverlap(pBox, ex)) {
+        if (ex.to === "ending_gate") {
+          if (!game.flags.bossDone) {
+            p.y = 34;
+            game.roomCooldown = 0.35;
+            openDialog(["* Il portale finale è sigillato finché ARCANUM resta in piedi."]);
+          } else {
+            sfx.stopMusic();
+            game.state = "ENDING";
+            if (game.flags.kills === 0 && game.flags.bossSpared) {
+              game.endingType = "PACIFIST";
+            } else if (game.flags.kills >= 2) {
+              game.endingType = "GENOCIDE";
+            } else {
+              game.endingType = "NEUTRAL";
+            }
+          }
+          return;
+        }
+
+        if (game.roomId === "shadow_tunnel" && ex.to === "throne" && !game.flags.shadeDone) {
+          p.y = 34;
+          game.roomCooldown = 0.35;
+          openDialog(["* L'Ombra Errante sbarra l'uscita verso la Sala del Trono!"]);
+          return;
+        }
+
+        if (ROOMS[ex.to]) {
+          if (ex.path) game.chosenPath = ex.path;
+          game.roomId = ex.to;
+          game.roomCooldown = 0.4;
+          p.x = ex.spawnX;
+          p.y = ex.spawnY;
+          p.stepAnim = 0;
+          sfx.blip();
+          return;
+        }
+      }
+    }
+  }
+
+  if (justPressed.ok) {
+    const reach = { x: p.x - 10, y: p.y - 10, w: 36, h: 38 };
+    const target = activeEntities.find(e => rectsOverlap(reach, e));
+    if (target) {
+      sfx.select();
+      target.interact();
+    }
+  }
+}
+
+// =========================================================================
+// SISTEMA DI BATTAGLIA CON PATTERN DIFFERENZIATI
+// =========================================================================
+function startBattle(enemyKey) {
+  const proto = ENEMIES_DB[enemyKey];
+  sfx.confirm();
+  game.state = "BATTLE";
+  sfx.playMusic(proto.isBoss ? "boss" : "battle");
+  battle = {
+    enemyKey,
+    phase: "MENU",
+    mainIdx: 0,
+    subIdx: 0,
+    enemy: {
+      name: proto.name,
+      hp: proto.hp,
+      maxHp: proto.maxHp,
+      atk: proto.atk,
+      def: proto.def,
+      xp: proto.xp,
+      gold: proto.gold,
+      isBoss: proto.isBoss,
+      acts: proto.acts,
+      patternType: proto.patternType,
+      mercy: 0,
+      mood: proto.mood,
+      quote: ""
+    },
+    flavorText: proto.intro,
+    attackCursor: 0,
+    attackDir: 1,
+    slashTimer: 0,
+    lastDamage: 0,
+    soul: { x: 156, y: 150, invuln: 0 },
+    box: { x: 102, y: 112, w: 116, h: 74 },
+    bullets: [],
+    beams: [],
+    dodgeTimer: 0,
+    turnCount: 0,
+    resultMsg: ""
+  };
+}
+
+function beginEnemyTurn(quote) {
+  battle.phase = "ENEMY_DIALOG";
+  battle.enemy.quote = quote;
+  battle.turnCount++;
+}
+
+function spawnDodgeWave() {
+  const b = battle;
+  b.phase = "DODGE";
+  b.bullets = [];
+  b.beams = [];
+  b.dodgeTimer = b.enemy.isBoss ? 5.2 : 4.4;
+  b.soul.x = b.box.x + b.box.w / 2 - 4;
+  b.soul.y = b.box.y + b.box.h / 2 - 4;
+
+  const pType = b.enemy.patternType;
+  const turn = b.turnCount;
+
+  if (pType === "shade_wave") {
+    for (let i = 0; i < 12; i++) {
+      const dir = i % 2 === 0 ? 1 : -1;
+      const baseY = b.box.y + 14 + ((i * 17) % (b.box.h - 28));
+      b.bullets.push({
+        x: dir === 1 ? b.box.x - 10 - i * 16 : b.box.x + b.box.w + 10 + i * 16,
+        y: baseY,
+        baseY,
+        vx: dir * 58,
+        vy: 0,
+        waveAmp: 11,
+        waveFreq: 5.2,
+        age: i * 0.35,
+        r: 4,
+        color: "#c084fc"
+      });
+    }
+  } else if (pType === "arcanum") {
+    const lowHp = b.enemy.hp <= b.enemy.maxHp * 0.5;
+    if (!lowHp) {
+      for (let k = 0; k < 3; k++) {
+        b.beams.push({
+          vertical: k % 2 === 0,
+          pos: k % 2 === 0 ? b.box.x + 22 + k * 34 : b.box.y + 22 + k * 16,
+          warnTime: 0.85 + k * 1.15,
+          fireTime: 0.45,
+          fired: false
+        });
+      }
+      for (let i = 0; i < 14; i++) {
+        const angle = (i / 14) * Math.PI * 2 + turn * 0.4;
+        b.bullets.push({
+          x: b.box.x + b.box.w / 2 + Math.cos(angle) * 72,
+          y: b.box.y + b.box.h / 2 + Math.sin(angle) * 72,
+          vx: -Math.cos(angle) * 34,
+          vy: -Math.sin(angle) * 34,
+          r: 4,
+          color: "#facc15"
+        });
+      }
+    } else {
+      sfx.pulse();
+      for (let k = 0; k < 4; k++) {
+        b.beams.push({
+          vertical: k < 2,
+          pos: k < 2 ? b.box.x + 34 + k * 46 : b.box.y + 24 + (k - 2) * 26,
+          warnTime: 0.7 + k * 0.85,
+          fireTime: 0.5,
+          fired: false
+        });
+      }
+      for (let ring = 0; ring < 2; ring++) {
+        for (let i = 0; i < 10; i++) {
+          const ang = (i / 10) * Math.PI * 2 + ring * 0.3;
+          const cx = b.box.x + b.box.w / 2;
+          const cy = b.box.y + b.box.h / 2;
+          b.bullets.push({
+            x: cx + Math.cos(ang) * (8 + ring * 14),
+            y: cy + Math.sin(ang) * (8 + ring * 14),
+            vx: Math.cos(ang) * 44,
+            vy: Math.sin(ang) * 44,
+            r: 4,
+            color: ring === 0 ? "#ef4444" : "#38bdf8"
+          });
+        }
+      }
+    }
+  }
+}
+
+function finalizeBattleWin(spared) {
+  const b = battle;
+  sfx.stopMusic();
+  if (spared) {
+    sfx.spare();
+    game.flags.spares++;
+  } else {
+    game.flags.kills++;
+  }
+
+  if (b.enemyKey === "shade") {
+    game.flags.shadeDone = true;
+    game.flags.shadeSpared = spared;
+  } else if (b.enemyKey === "arcanum") {
+    game.flags.bossDone = true;
+    game.flags.bossSpared = spared;
+  }
+
+  const xpGain = spared ? Math.round(b.enemy.xp * 0.5) : b.enemy.xp;
+  const leveled = gainRewards(xpGain, b.enemy.gold);
+  b.phase = "RESULT";
+  b.resultMsg = spared
+    ? `* HAI RISPARMIATO ${b.enemy.name}! +${b.enemy.gold} G.`
+    : `* HAI SCONFITTO ${b.enemy.name}! +${xpGain} XP, +${b.enemy.gold} G.${leveled ? " LEVEL UP!" : ""}`;
+}
+
+function updateBattle(dt) {
+  const b = battle;
+  const p = game.player;
+  if (b.soul.invuln > 0) b.soul.invuln = Math.max(0, b.soul.invuln - dt);
+
+  if (b.phase === "MENU") {
+    if (justPressed.left) { b.mainIdx = (b.mainIdx + 3) % 4; sfx.select(); }
+    if (justPressed.right) { b.mainIdx = (b.mainIdx + 1) % 4; sfx.select(); }
+    if (justPressed.ok) {
+      sfx.confirm();
+      if (b.mainIdx === 0) {
+        b.phase = "ATTACK_BAR";
+        b.attackCursor = 0;
+        b.attackDir = 1;
+      } else if (b.mainIdx === 1) {
+        b.phase = "SUBMENU";
+        b.subIdx = 0;
+      } else if (b.mainIdx === 2) {
+        const heals = game.inventory.filter(it => it.type === "heal");
+        if (heals.length === 0) b.flavorText = "* Non hai oggetti curativi nello zaino!";
+        else { b.phase = "SUBMENU"; b.subIdx = 0; }
+      } else if (b.mainIdx === 3) {
+        if (b.enemy.mercy >= 100) {
+          finalizeBattleWin(true);
+        } else {
+          b.flavorText = `* ${b.enemy.name} non è ancora pronto a farsi risparmiare.`;
+        }
+      }
+    }
+  } else if (b.phase === "SUBMENU") {
+    const heals = game.inventory.filter(it => it.type === "heal");
+    const listLen = b.mainIdx === 1 ? b.enemy.acts.length : heals.length;
+    if (justPressed.up) { b.subIdx = (b.subIdx + listLen - 1) % listLen; sfx.select(); }
+    if (justPressed.down) { b.subIdx = (b.subIdx + 1) % listLen; sfx.select(); }
+    if (justPressed.cancel) { b.phase = "MENU"; sfx.select(); return; }
+
+    if (justPressed.ok) {
+      sfx.confirm();
+      if (b.mainIdx === 1) {
+        const act = b.enemy.acts[b.subIdx];
+        b.enemy.mercy = Math.min(100, b.enemy.mercy + act.mercy);
+        if (b.enemy.mercy >= 100) b.enemy.mood = `${b.enemy.name} non vuole più combattere!`;
+        beginEnemyTurn(act.reply);
+      } else if (b.mainIdx === 2) {
+        const chosen = heals[b.subIdx];
+        const invIndex = game.inventory.indexOf(chosen);
+        if (invIndex >= 0) game.inventory.splice(invIndex, 1);
+        p.hp = Math.min(p.maxHp, p.hp + chosen.heal);
+        sfx.heal();
+        beginEnemyTurn(`Usi ${chosen.name}! Recuperi ${chosen.heal} HP.`);
+      }
+    }
+  } else if (b.phase === "ATTACK_BAR") {
+    b.attackCursor += b.attackDir * 155 * dt;
+    if (b.attackCursor >= 96) { b.attackCursor = 96; b.attackDir = -1; }
+    if (b.attackCursor <= 0) { b.attackCursor = 0; b.attackDir = 1; }
+    if (justPressed.ok) {
+      const distFromCenter = Math.abs(b.attackCursor - 48);
+      const precision = Math.max(0.5, 1.8 - distFromCenter / 32);
+      const raw = getPlayerAtk() * 4 * precision - b.enemy.def;
+      const dmg = Math.max(5, Math.round(raw));
+      b.lastDamage = dmg;
+      b.enemy.hp = Math.max(0, b.enemy.hp - dmg);
+      sfx.slash();
+      b.slashTimer = 0.55;
+      b.phase = "SLASH_ANIM";
+    }
+  } else if (b.phase === "SLASH_ANIM") {
+    b.slashTimer -= dt;
+    if (b.slashTimer <= 0) {
+      if (b.enemy.hp <= 0) {
+        finalizeBattleWin(false);
+      } else {
+        const phaseNote = b.enemy.isBoss && b.enemy.hp <= b.enemy.maxHp * 0.5
+          ? "Le rune si incendiano! Seconda fase attiva!"
+          : "Colpo potente! Ma non arretro!";
+        beginEnemyTurn(phaseNote);
+      }
+    }
+  } else if (b.phase === "ENEMY_DIALOG") {
+    if (justPressed.ok) { sfx.select(); spawnDodgeWave(); }
+  } else if (b.phase === "DODGE") {
+    b.dodgeTimer -= dt;
+    const soulSpeed = 80;
+    if (input.left) b.soul.x -= soulSpeed * dt;
+    if (input.right) b.soul.x += soulSpeed * dt;
+    if (input.up) b.soul.y -= soulSpeed * dt;
+    if (input.down) b.soul.y += soulSpeed * dt;
+    b.soul.x = Math.max(b.box.x + 3, Math.min(b.box.x + b.box.w - 11, b.soul.x));
+    b.soul.y = Math.max(b.box.y + 3, Math.min(b.box.y + b.box.h - 11, b.soul.y));
+
+    const damageTaken = Math.max(2, b.enemy.atk - Math.floor(getPlayerDef() / 2));
+
+    for (let i = b.bullets.length - 1; i >= 0; i--) {
+      const bul = b.bullets[i];
+      bul.x += bul.vx * dt;
+      if (bul.waveAmp) {
+        bul.age += dt;
+        bul.y = Math.max(b.box.y + 6, Math.min(b.box.y + b.box.h - 6, bul.baseY + Math.sin(bul.age * bul.waveFreq) * bul.waveAmp));
+      } else {
+        bul.y += bul.vy * dt;
+      }
+
+      const dist = Math.hypot(bul.x - (b.soul.x + 4), bul.y - (b.soul.y + 4));
+      if (dist < bul.r + 3 && b.soul.invuln <= 0) {
+        p.hp = Math.max(0, p.hp - damageTaken);
+        b.soul.invuln = 0.85;
+        sfx.hurt();
+      }
+    }
+
+    for (const beam of b.beams) {
+      if (beam.warnTime > 0) {
+        beam.warnTime -= dt;
+        if (beam.warnTime <= 0 && !beam.fired) {
+          beam.fired = true;
+          sfx.laser();
+        }
+      } else if (beam.fireTime > 0) {
+        beam.fireTime -= dt;
+        const scx = b.soul.x + 4, scy = b.soul.y + 4;
+        const hitBeam = beam.vertical
+          ? Math.abs(scx - beam.pos) < 6
+          : Math.abs(scy - beam.pos) < 6;
+        if (hitBeam && b.soul.invuln <= 0) {
+          p.hp = Math.max(0, p.hp - damageTaken);
+          b.soul.invuln = 0.85;
+          sfx.hurt();
+        }
+      }
+    }
+
+    if (p.hp <= 0) {
+      sfx.stopMusic();
+      b.phase = "RESULT";
+      b.resultMsg = "* La tua ANIMA si è spezzata... Resta determinato! (Premi Z)";
+      return;
+    }
+
+    if (b.dodgeTimer <= 0) {
+      b.phase = "MENU";
+      b.flavorText = b.enemy.mercy >= 100
+        ? `* Il nome di ${b.enemy.name} è giallo! Puoi RISPARMIARLO!`
+        : `* ${b.enemy.mood}`;
+    }
+  } else if (b.phase === "RESULT") {
+    if (justPressed.ok) {
+      if (p.hp <= 0) p.hp = p.maxHp;
+      game.state = "OVERWORLD";
+      sfx.playMusic("overworld");
+    }
+  }
+}
+
+// =========================================================================
+// NEGOZIO & ZAINO OVERWORLD
+// =========================================================================
+const SHOP_STOCK = [ITEMS_DB.biscotto, ITEMS_DB.te, ITEMS_DB.torta, ITEMS_DB.lama, ITEMS_DB.mantello];
+
+function updateShop() {
+  if (justPressed.up) { game.shopIdx = (game.shopIdx + SHOP_STOCK.length - 1) % SHOP_STOCK.length; sfx.select(); }
+  if (justPressed.down) { game.shopIdx = (game.shopIdx + 1) % SHOP_STOCK.length; sfx.select(); }
+  if (justPressed.cancel) {
+    sfx.select();
+    game.state = "OVERWORLD";
+    return;
+  }
+  if (justPressed.ok) {
+    const item = SHOP_STOCK[game.shopIdx];
+    if (game.player.gold < item.price) {
+      sfx.hurt();
+      game.shopMsg = "* Non hai abbastanza G!";
+      return;
+    }
+    game.player.gold -= item.price;
+    sfx.heal();
+    if (item.type === "weapon") {
+      game.player.weapon = { name: item.name, atk: item.atk };
+      game.shopMsg = `* Hai equipaggiato ${item.name}!`;
+    } else if (item.type === "armor") {
+      game.player.armor = { name: item.name, def: item.def };
+      game.shopMsg = `* Hai indossato ${item.name}!`;
+    } else {
+      game.inventory.push({ ...item });
+      game.shopMsg = `* Hai comprato ${item.name}!`;
+    }
+  }
+}
+
+function updateOverlayMenu() {
+  if (justPressed.cancel || justPressed.menu) {
+    sfx.select();
+    game.state = "OVERWORLD";
+    return;
+  }
+  if (game.inventory.length === 0) return;
+  if (justPressed.up) { game.overlayIdx = (game.overlayIdx + game.inventory.length - 1) % game.inventory.length; sfx.select(); }
+  if (justPressed.down) { game.overlayIdx = (game.overlayIdx + 1) % game.inventory.length; sfx.select(); }
+  if (justPressed.ok) {
+    const item = game.inventory.splice(game.overlayIdx, 1)[0];
+    game.player.hp = Math.min(game.player.maxHp, game.player.hp + item.heal);
+    game.overlayIdx = Math.max(0, game.overlayIdx - 1);
+    sfx.heal();
+    game.state = "OVERWORLD";
+    openDialog([`* Usi ${item.name}!`, `* Recuperi ${item.heal} HP.`]);
+  }
+}
+
+// =========================================================================
+// RENDERING PIXEL ART
+// =========================================================================
+function rect(x, y, w, h, c) {
+  ctx.fillStyle = c;
+  ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+}
+
+function drawSoul(x, y, color = "#ef4444") {
+  const sx = Math.round(x), sy = Math.round(y);
+  rect(sx + 1, sy, 2, 1, color);
+  rect(sx + 5, sy, 2, 1, color);
+  rect(sx, sy + 1, 8, 3, color);
+  rect(sx + 1, sy + 4, 6, 2, color);
+  rect(sx + 2, sy + 6, 4, 1, color);
+  rect(sx + 3, sy + 7, 2, 1, color);
+}
+
+function drawWrappedText(text, x, y, maxW, lineH, color = "#ffffff") {
+  ctx.fillStyle = color;
+  ctx.font = "bold 10px 'Courier New', monospace";
+  const words = text.split(" ");
+  let line = "", curY = y;
+  for (let i = 0; i < words.length; i++) {
+    const test = line + words[i] + " ";
+    if (ctx.measureText(test).width > maxW && i > 0) {
+      ctx.fillText(line.trim(), x, curY);
+      line = words[i] + " ";
+      curY += lineH;
+    } else {
+      line = test;
+    }
+  }
+  ctx.fillText(line.trim(), x, curY);
+}
+
+function renderTitle() {
+  rect(0, 0, 320, 240, "#090b12");
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(20, 20, 280, 200);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 22px 'Courier New', monospace";
+  ctx.textAlign = "center";
+  ctx.fillText("SOULBOUND", 160, 66);
+
+  ctx.fillStyle = "#facc15";
+  ctx.font = "bold 11px 'Courier New', monospace";
+  ctx.fillText("ECHI DELL'ABISSO", 160, 84);
+
+  drawSoul(156, 98, "#ef4444");
+
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = "bold 9px 'Courier New', monospace";
+  ctx.fillText("Bivio a 2 Strade · Pattern Unici · 3 Finali", 160, 126);
+
+  ctx.fillStyle = "#22c55e";
+  ctx.fillText("PREMI Z / OK: NUOVA PARTITA", 160, 162);
+
+  if (localStorage.getItem("soulbound_branch_save")) {
+    ctx.fillStyle = "#38bdf8";
+    ctx.fillText("PREMI C / ZAINO: CONTINUA SALVATAGGIO", 160, 182);
+  }
+  ctx.textAlign = "left";
+}
+
+function drawEntitySprite(e) {
+  if (e.kind === "npc_pip") {
+    rect(e.x + 2, e.y + 2, 12, 14, "#38bdf8");
+    rect(e.x + 4, e.y + 5, 2, 2, "#000000");
+    rect(e.x + 10, e.y + 5, 2, 2, "#000000");
+    rect(e.x + 5, e.y + 10, 6, 2, "#ffffff");
+  } else if (e.kind === "sign") {
+    rect(e.x + 2, e.y + 2, 10, 8, "#d97706");
+    rect(e.x + 6, e.y + 10, 2, 4, "#78350f");
+  } else if (e.kind === "merchant") {
+    rect(e.x + 1, e.y + 2, 16, 16, "#a855f7");
+    rect(e.x + 3, e.y - 2, 12, 5, "#facc15");
+    rect(e.x + 5, e.y + 6, 2, 2, "#ffffff");
+    rect(e.x + 11, e.y + 6, 2, 2, "#ffffff");
+  } else if (e.kind === "chest") {
+    const opened = e.openedKey && game.flags[e.openedKey];
+    rect(e.x, e.y + 2, 16, 12, opened ? "#475569" : "#b45309");
+    rect(e.x + 6, e.y + 6, 4, 4, "#facc15");
+  } else if (e.kind === "save_star") {
+    const pulse = Math.sin(performance.now() / 160) > 0 ? "#fde047" : "#f59e0b";
+    rect(e.x + 6, e.y + 1, 4, 14, pulse);
+    rect(e.x + 1, e.y + 6, 14, 4, pulse);
+  } else if (e.kind === "switch") {
+    const active = game.flags.lanternSwitches[e.idx];
+    rect(e.x, e.y, 14, 14, "#0f172a");
+    rect(e.x + 3, e.y + 3, 8, 8, active ? "#22c55e" : "#ef4444");
+  } else if (e.kind === "shade") {
+    rect(e.x + 2, e.y + 1, 14, 16, "#6b21a8");
+    rect(e.x + 5, e.y + 5, 2, 3, "#facc15");
+    rect(e.x + 11, e.y + 5, 2, 3, "#facc15");
+  } else if (e.kind === "arcanum") {
+    rect(e.x + 4, e.y + 2, 20, 24, game.flags.bossSpared ? "#facc15" : "#312e81");
+    rect(e.x + 2, e.y - 4, 6, 6, "#a855f7");
+    rect(e.x + 20, e.y - 4, 6, 6, "#a855f7");
+    rect(e.x + 8, e.y + 8, 12, 5, "#000000");
+    rect(e.x + 10, e.y + 9, 3, 3, "#ef4444");
+    rect(e.x + 15, e.y + 9, 3, 3, "#ef4444");
+  }
+}
+
+function renderOverworld() {
+  const room = ROOMS[game.roomId] || ROOMS.ruins;
+  rect(0, 0, 320, 240, room.bg);
+  for (let y = 24; y < 220; y += 16) {
+    for (let x = 24; x < 296; x += 16) {
+      if (((x + y) / 16) % 2 === 0) rect(x, y, 16, 16, room.tileAlt);
+    }
+  }
+
+  room.walls.forEach(w => {
+    rect(w.x, w.y, w.w, w.h, room.wall);
+    rect(w.x + 2, w.y + 2, Math.max(0, w.w - 4), Math.max(0, w.h - 4), room.wallInner);
+  });
+
+  room.exits.forEach(ex => {
+    rect(ex.x, ex.y, ex.w, ex.h, "#000000");
+  });
+
+  room.entities.forEach(e => {
+    if (!e.hidden || !e.hidden()) drawEntitySprite(e);
+  });
+
+  const p = game.player;
+  const bob = Math.round(Math.sin(p.stepAnim) * 1.5);
+  const px = Math.round(p.x), py = Math.round(p.y + bob);
+  rect(px + 3, py, 10, 6, "#78350f");
+  rect(px + 4, py + 4, 8, 5, "#fde68a");
+  rect(px + 3, py + 9, 10, 6, "#2563eb");
+  rect(px + 4, py + 11, 8, 2, "#facc15");
+  rect(px + 4, py + 15, 3, 3, "#1e293b");
+  rect(px + 9, py + 15, 3, 3, "#1e293b");
+
+  rect(8, 6, 206, 15, "rgba(0,0,0,0.78)");
+  ctx.fillStyle = "#facc15";
+  ctx.font = "bold 9px 'Courier New', monospace";
+  ctx.fillText(`${room.name} | HP ${p.hp}/${p.maxHp}`, 12, 16);
+
+  if (game.dialog.active) {
+    rect(14, 166, 292, 64, "#000000");
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(14, 166, 292, 64);
+    const full = game.dialog.lines[game.dialog.index] || "";
+    drawWrappedText(full.slice(0, game.dialog.charCount), 24, 184, 272, 13, "#ffffff");
+  }
+}
+
+function renderBattleEnemySprite(b, ex, ey) {
+  const goldTint = b.enemy.mercy >= 100;
+  if (b.enemyKey === "shade") {
+    rect(ex - 14, ey - 20, 28, 28, goldTint ? "#facc15" : "#7e22ce");
+    rect(ex - 8, ey - 12, 4, 5, "#fde047");
+    rect(ex + 4, ey - 12, 4, 5, "#fde047");
+  } else {
+    const lowHp = b.enemy.hp <= b.enemy.maxHp * 0.5;
+    rect(ex - 22, ey - 28, 44, 38, goldTint ? "#facc15" : (lowHp ? "#4c1d95" : "#312e81"));
+    rect(ex - 26, ey - 36, 8, 10, lowHp ? "#ef4444" : "#a855f7");
+    rect(ex + 18, ey - 36, 8, 10, lowHp ? "#ef4444" : "#a855f7");
+    rect(ex - 14, ey - 18, 28, 8, "#000000");
+    rect(ex - 10, ey - 16, 5, 4, "#ef4444");
+    rect(ex + 5, ey - 16, 5, 4, "#ef4444");
+    rect(ex - 6, ey - 4, 12, 10, lowHp ? "#facc15" : "#38bdf8");
+  }
+}
+
+function renderBattle() {
+  const b = battle;
+  const p = game.player;
+  rect(0, 0, 320, 240, "#000000");
+
+  const ex = 160;
+  const ey = 56 + Math.round(Math.sin(performance.now() / 210) * 2);
+  renderBattleEnemySprite(b, ex, ey);
+
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = "bold 9px 'Courier New', monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(b.enemy.name, 160, 16);
+  ctx.textAlign = "left";
+
+  rect(110, 94, 100, 6, "#334155");
+  rect(110, 94, Math.round(100 * (b.enemy.hp / b.enemy.maxHp)), 6, "#22c55e");
+
+  if (b.phase === "SLASH_ANIM") {
+    ctx.strokeStyle = "#ef4444";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(ex - 20, ey - 28);
+    ctx.lineTo(ex + 20, ey + 14);
+    ctx.stroke();
+    ctx.fillStyle = "#ef4444";
+    ctx.font = "bold 14px 'Courier New', monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(`-${b.lastDamage}`, ex, ey - 32);
+    ctx.textAlign = "left";
+  }
+
+  if (b.phase === "ENEMY_DIALOG") {
+    rect(192, 22, 118, 58, "#ffffff");
+    drawWrappedText(b.enemy.quote, 198, 35, 106, 11, "#000000");
+  }
+
+  const box = b.phase === "DODGE" ? b.box : { x: 18, y: 112, w: 284, h: 74 };
+  rect(box.x, box.y, box.w, box.h, "#000000");
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(box.x, box.y, box.w, box.h);
+
+  if (b.phase === "MENU") {
+    drawWrappedText(b.flavorText, 30, 132, 260, 14, "#ffffff");
+  } else if (b.phase === "SUBMENU") {
+    const heals = game.inventory.filter(it => it.type === "heal");
+    const items = b.mainIdx === 1
+      ? b.enemy.acts.map(a => a.label)
+      : heals.map(it => `${it.name} (+${it.heal} HP)`);
+    items.forEach((label, idx) => {
+      const yPos = 128 + idx * 14;
+      if (idx === b.subIdx) drawSoul(32, yPos - 7, "#ef4444");
+      ctx.fillStyle = idx === b.subIdx ? "#facc15" : "#ffffff";
+      ctx.font = "bold 10px 'Courier New', monospace";
+      ctx.fillText(label, 46, yPos);
+    });
+  } else if (b.phase === "ATTACK_BAR") {
+    ctx.strokeStyle = "#38bdf8";
+    ctx.strokeRect(112, 144, 96, 16);
+    rect(156, 145, 8, 14, "#22c55e");
+    rect(112 + b.attackCursor - 2, 141, 4, 22, "#facc15");
+  } else if (b.phase === "DODGE") {
+    const blink = b.soul.invuln > 0 && Math.floor(b.soul.invuln * 16) % 2 === 0;
+    if (!blink) drawSoul(b.soul.x, b.soul.y, "#ef4444");
+
+    b.bullets.forEach(bul => {
+      rect(bul.x - bul.r, bul.y - bul.r, bul.r * 2, bul.r * 2, bul.color || "#ffffff");
+    });
+
+    b.beams.forEach(beam => {
+      if (beam.warnTime > 0) {
+        ctx.strokeStyle = "#ef4444";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        if (beam.vertical) {
+          ctx.moveTo(beam.pos, box.y);
+          ctx.lineTo(beam.pos, box.y + box.h);
+        } else {
+          ctx.moveTo(box.x, beam.pos);
+          ctx.lineTo(box.x + box.w, beam.pos);
+        }
+        ctx.stroke();
+      } else if (beam.fireTime > 0) {
+        if (beam.vertical) rect(beam.pos - 4, box.y, 8, box.h, "#facc15");
+        else rect(box.x, beam.pos - 4, box.w, 8, "#facc15");
+      }
+    });
+  } else if (b.phase === "RESULT") {
+    drawWrappedText(b.resultMsg, 30, 134, 260, 14, "#facc15");
+  }
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 10px 'Courier New', monospace";
+  ctx.fillText(`${p.name}   LV ${p.lv}   HP`, 18, 200);
+  rect(132, 192, 48, 9, "#ef4444");
+  rect(132, 192, Math.round(48 * (p.hp / p.maxHp)), 9, "#facc15");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(`${p.hp} / ${p.maxHp}`, 188, 200);
+
+  const actions = ["LOTTA", "AGISCI", "OGGETTI", "RISPARMIA"];
+  actions.forEach((act, idx) => {
+    const ax = 18 + idx * 72, ay = 208;
+    const selected = (b.phase === "MENU" || b.phase === "SUBMENU") && b.mainIdx === idx;
+    const spareReady = idx === 3 && b.enemy.mercy >= 100;
+    ctx.strokeStyle = selected ? "#facc15" : "#f97316";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(ax, ay, 66, 22);
+    ctx.fillStyle = spareReady ? "#fde047" : (selected ? "#facc15" : "#f97316");
+    ctx.font = "bold 9px 'Courier New', monospace";
+    ctx.fillText(act, ax + 13, ay + 14);
+    if (selected) drawSoul(ax + 3, ay + 7, "#ef4444");
+  });
+}
+
+function renderShop() {
+  rect(0, 0, 320, 240, "#140d1f");
+  ctx.strokeStyle = "#facc15";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(14, 14, 292, 212);
+
+  ctx.fillStyle = "#facc15";
+  ctx.font = "bold 10px 'Courier New', monospace";
+  ctx.fillText(`${game.shopTitle}   ORO: ${game.player.gold} G`, 22, 34);
+
+  SHOP_STOCK.forEach((it, idx) => {
+    const y = 62 + idx * 20;
+    if (idx === game.shopIdx) drawSoul(24, y - 7, "#ef4444");
+    ctx.fillStyle = idx === game.shopIdx ? "#facc15" : "#ffffff";
+    ctx.font = "bold 10px 'Courier New', monospace";
+    ctx.fillText(`${it.name} - ${it.price} G`, 38, y);
+  });
+
+  const sel = SHOP_STOCK[game.shopIdx];
+  rect(20, 166, 280, 52, "#000000");
+  ctx.strokeStyle = "#ffffff";
+  ctx.strokeRect(20, 166, 280, 52);
+  drawWrappedText(`${sel.desc} | ${game.shopMsg}`, 28, 182, 264, 12, "#cbd5e1");
+}
+
+function renderOverlayMenu() {
+  renderOverworld();
+  rect(22, 24, 276, 192, "rgba(0,0,0,0.92)");
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(22, 24, 276, 192);
+
+  const p = game.player;
+  ctx.fillStyle = "#facc15";
+  ctx.font = "bold 11px 'Courier New', monospace";
+  ctx.fillText(`${p.name} - LV ${p.lv} | XP ${p.xp}/${p.nextXp} | ORO ${p.gold} G`, 34, 44);
+
+  ctx.fillStyle = "#38bdf8";
+  ctx.font = "bold 10px 'Courier New', monospace";
+  ctx.fillText(`ATK: ${getPlayerAtk()} (${p.weapon.name})`, 34, 62);
+  ctx.fillText(`DEF: ${getPlayerDef()} (${p.armor.name})`, 34, 76);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText("ZAINO (Z: Usa · X/C: Chiudi):", 34, 100);
+
+  if (game.inventory.length === 0) {
+    ctx.fillStyle = "#94a3b8";
+    ctx.fillText("* Zaino vuoto.", 44, 120);
+  } else {
+    game.inventory.forEach((it, idx) => {
+      const y = 120 + idx * 16;
+      if (idx === game.overlayIdx) drawSoul(34, y - 7, "#ef4444");
+      ctx.fillStyle = idx === game.overlayIdx ? "#facc15" : "#ffffff";
+      ctx.fillText(`${it.name} (+${it.heal} HP)`, 48, y);
+    });
+  }
+}
+
+function renderEnding() {
+  rect(0, 0, 320, 240, "#000000");
+  ctx.textAlign = "center";
+
+  if (game.endingType === "PACIFIST") {
+    ctx.fillStyle = "#facc15";
+    ctx.font = "bold 15px 'Courier New', monospace";
+    ctx.fillText("FINALE PACIFISTA VERO", 160, 62);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 10px 'Courier New', monospace";
+    ctx.fillText("Hai attraversato il bivio con empatia", 160, 96);
+    ctx.fillText("e aperto il portale verso la superficie.", 160, 114);
+  } else if (game.endingType === "GENOCIDE") {
+    ctx.fillStyle = "#ef4444";
+    ctx.font = "bold 15px 'Courier New', monospace";
+    ctx.fillText("FINALE IMPLACABILE", 160, 62);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 10px 'Courier New', monospace";
+    ctx.fillText("Solo polvere e silenzio restano", 160, 96);
+    ctx.fillText("nelle sale dell'Abisso.", 160, 114);
+  } else {
+    ctx.fillStyle = "#38bdf8";
+    ctx.font = "bold 15px 'Courier New', monospace";
+    ctx.fillText("FINALE NEUTRALE", 160, 62);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 10px 'Courier New', monospace";
+    ctx.fillText("Hai superato il Custode del Sigillo", 160, 96);
+    ctx.fillText("lungo il tuo cammino.", 160, 114);
+  }
+
+  ctx.fillStyle = "#94a3b8";
+  ctx.fillText(`Strada: ${game.chosenPath || "diretta"} · LV ${game.player.lv}`, 160, 162);
+  ctx.fillText("Premi RESET in alto per una nuova run", 160, 184);
+  ctx.textAlign = "left";
+}
+
+// =========================================================================
+// LOOP PRINCIPALE
+// =========================================================================
+let lastTime = performance.now();
+function frame(now) {
+  try {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+
+    if (game.state === "TITLE") {
+      if (justPressed.ok) {
+        sfx.confirm();
+        game = createDefaultGame();
+        game.state = "OVERWORLD";
+      } else if (justPressed.menu && localStorage.getItem("soulbound_branch_save")) {
+        sfx.confirm();
+        loadProgress();
+      }
+      renderTitle();
+    } else if (game.state === "OVERWORLD") {
+      updateOverworld(dt);
+      renderOverworld();
+    } else if (game.state === "BATTLE") {
+      updateBattle(dt);
+      renderBattle();
+    } else if (game.state === "SHOP") {
+      updateShop();
+      renderShop();
+    } else if (game.state === "MENU_OVERLAY") {
+      updateOverlayMenu();
+      renderOverlayMenu();
+    } else if (game.state === "ENDING") {
+      renderEnding();
+    }
+  } catch (err) {
+    rect(0, 0, 320, 240, "#111827");
+    ctx.fillStyle = "#f87171";
+    ctx.font = "bold 10px 'Courier New', monospace";
+    ctx.fillText("Errore: " + (err && err.message ? err.message : "sconosciuto"), 16, 120);
+  }
+
+  justPressed.up = false;
+  justPressed.down = false;
+  justPressed.left = false;
+  justPressed.right = false;
+  justPressed.ok = false;
+  justPressed.cancel = false;
+  justPressed.menu = false;
+
+  requestAnimationFrame(frame);
+}
+
+document.getElementById("btn-audio").addEventListener("click", () => {
+  sfx.muted = !sfx.muted;
+  document.getElementById("btn-audio").textContent = sfx.muted ? "AUDIO: OFF" : "AUDIO: ON";
+  if (sfx.muted) sfx.stopMusic();
+  else {
+    sfx.ensure();
+    if (game.state === "OVERWORLD") sfx.playMusic("overworld");
+    if (game.state === "BATTLE" && battle) sfx.playMusic(battle.enemy.isBoss ? "boss" : "battle");
+  }
+});
+
+document.getElementById("btn-reset").addEventListener("click", () => {
+  sfx.stopMusic();
+  game = createDefaultGame();
+});
+
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
