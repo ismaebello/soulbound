@@ -1,0 +1,11 @@
+{
+  "background_color": "#ffffff",
+  "dir": "ltr",
+  "display": "standalone",
+  "name": "SOULBOUND:Echi dell'Abisso",
+  "orientation": "any",
+  "scope": "/",
+  "short_name": "SOULBOUND",
+  "start_url": "/",
+  "theme_color": "#ffffff"
+}
